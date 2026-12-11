@@ -1,0 +1,85 @@
+name: VYORA Android CI & APK Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Validar & Compilar APK Android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Detectar diretório do projeto Flutter
+        id: detect
+        run: |
+          if [ -f "apps/mobile_flutter/pubspec.yaml" ]; then
+            echo "dir=apps/mobile_flutter" >> "$GITHUB_OUTPUT"
+          elif [ -f "pubspec.yaml" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "Erro: pubspec.yaml não encontrado na raiz nem em apps/mobile_flutter."
+            exit 1
+          fi
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Configurar Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Garantir estrutura Android gerada se ausente
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android --org com.vyora.app --project-name vyora_mobile .
+          fi
+
+      - name: Instalar dependências Dart/Flutter
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: flutter pub get
+
+      - name: Verificar formatação
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Análise estática
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: flutter analyze --fatal-infos
+
+      - name: Executar testes automatizados
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: flutter test
+
+      - name: Compilar APK Release (Sandbox/Produção sem segredos embutidos)
+        working-directory: ${{ steps.detect.outputs.dir }}
+        env:
+          VYORA_ENV: ${{ vars.VYORA_ENV || 'sandbox' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://sandbox-placeholder.supabase.co' }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || 'sandbox-anon-key-placeholder' }}
+        run: |
+          flutter build apk --release \
+            --dart-define=VYORA_ENV=$VYORA_ENV \
+            --dart-define=SUPABASE_URL=$SUPABASE_URL \
+            --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY
+
+      - name: Publicar APK como artefato do GitHub
+        uses: actions/upload-artifact@v4
+        with:
+          name: vyora-android-apk
+          path: ${{ steps.detect.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          
