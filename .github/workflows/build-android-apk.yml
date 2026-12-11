@@ -16,18 +16,21 @@ jobs:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
-      - name: Extrair ZIP automaticamente se enviado compactado
+      - name: Extrair qualquer ZIP enviado na raiz do repositório
         run: |
-          if [ -f "vyora-github-ready-apk.zip" ] && [ ! -f "apps/mobile_flutter/pubspec.yaml" ]; then
-            unzip -oq vyora-github-ready-apk.zip
-          fi
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              echo "Extraindo $z..."
+              unzip -oq "$z"
+            fi
+          done
 
       - name: Detectar diretório do projeto Flutter automaticamente
         id: detect
         run: |
-          PUBSPEC=$(find . -maxdepth 4 -name "pubspec.yaml" | head -n 1)
+          PUBSPEC=$(find . -maxdepth 5 -name "pubspec.yaml" | head -n 1)
           if [ -z "$PUBSPEC" ]; then
-            echo "Erro: nenhum pubspec.yaml encontrado no repositório."
+            echo "Erro: nenhum pubspec.yaml encontrado mesmo após extrair os ZIPs."
             ls -la
             exit 1
           fi
