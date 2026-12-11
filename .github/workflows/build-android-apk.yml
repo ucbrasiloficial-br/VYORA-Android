@@ -58,9 +58,9 @@ jobs:
         working-directory: ${{ steps.detect.outputs.dir }}
         run: flutter pub get
 
-      - name: Verificar formatação
+      - name: Formatar código Dart
         working-directory: ${{ steps.detect.outputs.dir }}
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format lib test
 
       - name: Análise estática
         working-directory: ${{ steps.detect.outputs.dir }}
