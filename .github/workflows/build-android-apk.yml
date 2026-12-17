@@ -1,98 +1,97 @@
-name: VYORA Android CI & APK Build
+name: VYORA Delivery - Extrair e compilar APK
 
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
   workflow_dispatch:
 
-jobs:
-  build-apk:
-    name: Validar & Compilar APK Android
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+concurrency:
+  group: vyora-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout do repositório
+      - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Extrair qualquer ZIP enviado na raiz do repositório
+      - name: Extrair ZIP do projeto na raiz (se necessário)
+        shell: bash
         run: |
-          for z in *.zip; do
-            if [ -f "$z" ]; then
-              echo "Extraindo $z..."
-              unzip -oq "$z"
+          set -euo pipefail
+          if [[ -f "apps/mobile_flutter/pubspec.yaml" ]]; then
+            echo "Projeto já está extraído na raiz do repositório."
+          else
+            ZIP_FILE="$(find . -maxdepth 2 -type f -iname '*.zip' -not -path './.git/*' | head -n 1 || true)"
+            if [[ -z "$ZIP_FILE" ]]; then
+              echo "ERRO: não encontrei apps/mobile_flutter/pubspec.yaml nem um ZIP do projeto na raiz." >&2
+              exit 1
             fi
-          done
-
-      - name: Detectar diretório do projeto Flutter automaticamente
-        id: detect
-        run: |
-          PUBSPEC=$(find . -maxdepth 5 -name "pubspec.yaml" | head -n 1)
-          if [ -z "$PUBSPEC" ]; then
-            echo "Erro: nenhum pubspec.yaml encontrado mesmo após extrair os ZIPs."
-            ls -la
-            exit 1
+            echo "Extraindo $ZIP_FILE ..."
+            EXTRACT_DIR="$RUNNER_TEMP/vyora-extract"
+            mkdir -p "$EXTRACT_DIR"
+            unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
+            APP_PUBSPEC="$(find "$EXTRACT_DIR" -type f -path '*/apps/mobile_flutter/pubspec.yaml' -print -quit)"
+            if [[ -z "$APP_PUBSPEC" ]]; then
+              echo "ERRO: o ZIP não contém apps/mobile_flutter/pubspec.yaml." >&2
+              exit 1
+            fi
+            PROJECT_ROOT="${APP_PUBSPEC%/apps/mobile_flutter/pubspec.yaml}"
+            cp -a "$PROJECT_ROOT"/. "$GITHUB_WORKSPACE"/
           fi
-          PROJECT_DIR=$(dirname "$PUBSPEC")
-          echo "Projeto Flutter detectado em: $PROJECT_DIR"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          test -f apps/mobile_flutter/pubspec.yaml
+          test -f .github/workflows/build-android-apk.yml
 
       - name: Configurar Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
-      - name: Configurar Flutter (stable)
+      - name: Configurar Flutter estável
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          channel: stable
           cache: true
+          cache-key: flutter-${{ runner.os }}-${{ hashFiles('apps/mobile_flutter/pubspec.lock') }}
 
-      - name: Garantir estrutura Android gerada se ausente
-        working-directory: ${{ steps.detect.outputs.dir }}
+      - name: Gerar estrutura Android se estiver ausente
+        working-directory: apps/mobile_flutter
+        shell: bash
         run: |
-          if [ ! -d "android" ]; then
-            flutter create --platforms=android --org com.vyora.app --project-name vyora_mobile .
+          if [[ ! -d android ]]; then
+            flutter create --platforms=android --org com.vyora.delivery --project-name vyora_mobile .
           fi
 
-      - name: Remover teste padrão template se existir
-        working-directory: ${{ steps.detect.outputs.dir }}
-        run: rm -f test/widget_test.dart
-
-      - name: Instalar dependências Dart/Flutter
-        working-directory: ${{ steps.detect.outputs.dir }}
+      - name: Instalar dependências
+        working-directory: apps/mobile_flutter
         run: flutter pub get
 
-      - name: Formatar código Dart
-        working-directory: ${{ steps.detect.outputs.dir }}
-        run: dart format lib test
+      - name: Formatar Dart
+        working-directory: apps/mobile_flutter
+        run: dart format --set-exit-if-changed lib test
 
-      - name: Análise estática
-        working-directory: ${{ steps.detect.outputs.dir }}
+      - name: Analisar projeto
+        working-directory: apps/mobile_flutter
         run: flutter analyze --fatal-infos
 
-      - name: Executar testes automatizados
-        working-directory: ${{ steps.detect.outputs.dir }}
+      - name: Executar testes
+        working-directory: apps/mobile_flutter
         run: flutter test
 
-      - name: Compilar APK Release (Sandbox/Produção sem segredos embutidos)
-        working-directory: ${{ steps.detect.outputs.dir }}
-        env:
-          VYORA_ENV: ${{ vars.VYORA_ENV || 'sandbox' }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://sandbox-placeholder.supabase.co' }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || 'sandbox-anon-key-placeholder' }}
-        run: |
-          flutter build apk --release \
-            --dart-define=VYORA_ENV=$VYORA_ENV \
-            --dart-define=SUPABASE_URL=$SUPABASE_URL \
-            --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY
+      - name: Compilar APK release
+        working-directory: apps/mobile_flutter
+        run: flutter build apk --release --dart-define=VYORA_ENV=sandbox
 
-      - name: Publicar APK como artefato do GitHub
+      - name: Publicar APK como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: vyora-android-apk
-          path: ${{ steps.detect.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
+          name: vyora-delivery-android-apk
+          path: apps/mobile_flutter/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+          retention-days: 14
           
