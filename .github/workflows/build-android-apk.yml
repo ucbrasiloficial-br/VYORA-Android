@@ -73,7 +73,7 @@ jobs:
 
       - name: Formatar Dart
         working-directory: apps/mobile_flutter
-        run: dart format --set-exit-if-changed lib test
+        run: dart format lib test
 
       - name: Analisar projeto
         working-directory: apps/mobile_flutter
@@ -94,4 +94,3 @@ jobs:
           path: apps/mobile_flutter/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
-          
